@@ -4,8 +4,12 @@ const DEFAULT_LIMITS = {
   requestsPerSecond: 1000,
 };
 
+export function resolveLimits(limits = {}) {
+  return { ...DEFAULT_LIMITS, ...limits };
+}
+
 export function reasonsFor(sample, limits = {}) {
-  const rules = { ...DEFAULT_LIMITS, ...limits };
+  const rules = resolveLimits(limits);
   const reasons = [];
 
   if (

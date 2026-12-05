@@ -6,8 +6,8 @@ export interface MonitorLimits {
 
 export interface MonitorConfig {
   path?: string;
-  incidentsPath?: string;
   file?: string;
+  currentFile?: string;
   retainDays?: number;
   cooldownMs?: number;
   intervalMs?: number;

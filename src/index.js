@@ -1,5 +1,6 @@
 import { createSampler } from './metrics.js';
-import { dueReasons, reasonsFor } from './decide.js';
+import { dueReasons, reasonsFor, resolveLimits } from './decide.js';
+import { headroomPage } from './page.js';
 import { createStore } from './store.js';
 
 const DEFAULTS = {
@@ -13,7 +14,11 @@ const DEFAULTS = {
 export function createHeadroom(options = {}) {
   const settings = { ...DEFAULTS, ...options, limits: options.limits ?? {} };
   const sampler = createSampler();
-  const store = createStore(settings.file, settings.retainDays);
+  const store = createStore(
+    settings.file,
+    settings.retainDays,
+    settings.currentFile,
+  );
   const recent = [];
   const lastRecordedAt = new Map();
   let lastSample = null;
@@ -36,20 +41,20 @@ export function createHeadroom(options = {}) {
       Date.now(),
       settings.cooldownMs,
     );
-    if (ready.length === 0) {
-      return null;
+    if (ready.length > 0) {
+      const incident = {
+        ...sample,
+        reasons: ready,
+        routes: recent.slice(),
+      };
+      await store.append(incident);
+      for (const reason of ready) {
+        lastRecordedAt.set(reason, Date.now());
+      }
+      await store.prune();
     }
-    const incident = {
-      ...sample,
-      reasons: ready,
-      routes: recent.slice(),
-    };
-    await store.append(incident);
-    for (const reason of ready) {
-      lastRecordedAt.set(reason, Date.now());
-    }
-    await store.prune();
-    return incident;
+    await store.saveCurrent(lastSample);
+    return lastSample;
   }
 
   return {
@@ -97,22 +102,26 @@ export function createHeadroom(options = {}) {
       note(route);
       sampler.recordRequest();
     },
-    async handle(req, res) {
-      const incidents = await store.list();
-      res.setHeader('content-type', 'application/json');
-      res.end(JSON.stringify(incidents));
+    async report() {
+      await tick();
+      return {
+        current: lastSample,
+        routes: recent.slice(),
+        incidents: await store.list(),
+        limits: resolveLimits(settings.limits),
+        retainDays: settings.retainDays,
+      };
     },
   };
 }
 
 const DEFAULT_PATH = '/headroom';
-const DEFAULT_INCIDENTS_PATH = '/incidents';
+const PAGE = headroomPage();
 
 export class Monitor {
   constructor(options = {}) {
     this.engine = createHeadroom(options);
     this.pagePath = options.path ?? DEFAULT_PATH;
-    this.incidentsPath = options.incidentsPath ?? DEFAULT_INCIDENTS_PATH;
     this.recording = this.engine.middleware();
   }
 
@@ -128,24 +137,27 @@ export class Monitor {
 
   middleware() {
     this.start();
-    const { engine, pagePath, incidentsPath, recording } = this;
+    const { engine, pagePath, recording } = this;
     return function headroomMiddleware(req, res, next) {
       const path = req.path ?? String(req.url ?? '').split('?')[0];
-      if (path === pagePath) {
-        void engine.snapshot().then(
-          (sample) => {
-            res.setHeader('content-type', 'application/json');
-            res.end(JSON.stringify(sample));
+      if (path !== pagePath) {
+        recording(req, res, next);
+        return;
+      }
+      if (wantsJson(req)) {
+        void engine.report().then(
+          (report) => {
+            res.setHeader('content-type', 'application/json; charset=utf-8');
+            res.setHeader('cache-control', 'no-store');
+            res.end(JSON.stringify(report));
           },
           (error) => next(error),
         );
         return;
       }
-      if (path === incidentsPath) {
-        void engine.handle(req, res).catch((error) => next(error));
-        return;
-      }
-      recording(req, res, next);
+      res.setHeader('content-type', 'text/html; charset=utf-8');
+      res.setHeader('cache-control', 'no-store');
+      res.end(PAGE);
     };
   }
 
@@ -169,6 +181,15 @@ export function monitor(options) {
 }
 
 export default Monitor;
+
+function wantsJson(req) {
+  const query = String(req.url ?? '').split('?')[1] ?? '';
+  if (new URLSearchParams(query).get('format') === 'json') {
+    return true;
+  }
+  const header = req.headers?.accept ?? req.headers?.Accept ?? '';
+  return String(header).toLowerCase().includes('application/json');
+}
 
 function attachNodeServer(server, middleware) {
   const listeners = server.listeners('request');

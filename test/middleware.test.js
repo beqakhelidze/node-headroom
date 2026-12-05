@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import Monitor, { monitor } from '../src/index.js';
 
-function invoke(middleware, path) {
+function invoke(middleware, path, headers = {}, url = path) {
   return new Promise((resolve, reject) => {
-    const req = { method: 'GET', path, url: path };
+    const req = { method: 'GET', path, url, headers };
     const res = {
       statusCode: 200,
       setHeader() {},
@@ -31,9 +31,9 @@ function invoke(middleware, path) {
   });
 }
 
-function get(url) {
+function get(url, headers) {
   return new Promise((resolve, reject) => {
-    const request = http.get(url, (response) => {
+    const request = http.get(url, { headers }, (response) => {
       let body = '';
       response.setEncoding('utf8');
       response.on('data', (chunk) => {
@@ -58,13 +58,34 @@ test('install adds /headroom on an app with use()', async () => {
     intervalMs: 60_000,
   }).install(app);
 
-  const live = await invoke(middleware, '/headroom');
-  const sample = JSON.parse(live.body);
-  assert.equal(live.next, false);
-  assert.equal(typeof sample.coresAvailable, 'number');
+  const page = await invoke(middleware, '/headroom');
+  assert.equal(page.next, false);
+  assert.match(page.body, /<h1>Headroom<\/h1>/);
+  assert.match(page.body, /id="moments"/);
 
-  const saved = await invoke(middleware, '/incidents');
-  assert.ok(Array.isArray(JSON.parse(saved.body)));
+  const live = await invoke(middleware, '/headroom', {
+    accept: 'application/json',
+  });
+  const report = JSON.parse(live.body);
+  assert.equal(typeof report.current.coresAvailable, 'number');
+  assert.ok(Array.isArray(report.routes));
+  assert.ok(Array.isArray(report.incidents));
+  assert.equal(report.limits.eventLoopMs, 50);
+  assert.deepEqual(
+    JSON.parse(await readFile(join(dir, 'headroom.json'), 'utf8')),
+    report.current,
+  );
+
+  const queried = await invoke(
+    middleware,
+    '/headroom',
+    {},
+    '/headroom?format=json',
+  );
+  assert.equal(typeof JSON.parse(queried.body).current.coresAvailable, 'number');
+
+  const incidents = await invoke(middleware, '/incidents');
+  assert.equal(incidents.next, true);
 
   const passed = await invoke(middleware, '/health');
   assert.equal(passed.next, true);
@@ -85,10 +106,19 @@ test('install adds /headroom on a node http server', async () => {
   const { port } = server.address();
 
   try {
-    const live = JSON.parse(await get(`http://127.0.0.1:${port}/headroom`));
+    const page = await get(`http://127.0.0.1:${port}/headroom`);
+    const live = JSON.parse(
+      await get(`http://127.0.0.1:${port}/headroom`, {
+        accept: 'application/json',
+      }),
+    );
     const app = await get(`http://127.0.0.1:${port}/health`);
-    assert.equal(typeof live.coresAvailable, 'number');
+    const oldRoute = await get(`http://127.0.0.1:${port}/incidents`);
+    assert.match(page, /<h1>Headroom<\/h1>/);
+    assert.equal(typeof live.current.coresAvailable, 'number');
+    assert.ok(Array.isArray(live.incidents));
     assert.equal(app, 'app');
+    assert.equal(oldRoute, 'app');
   } finally {
     server.close();
     await rm(dir, { recursive: true });
