@@ -1,0 +1,31 @@
+{
+  "name": "node-headroom",
+  "version": "0.1.0",
+  "description": "Record a local snapshot when a Node process runs out of CPU, memory, event-loop time, or request capacity.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/beqakhelidze/node-headroom.git"
+  },
+  "homepage": "https://github.com/beqakhelidze/node-headroom#readme",
+  "bugs": {
+    "url": "https://github.com/beqakhelidze/node-headroom/issues"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.js"
+    }
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test"
+  }
+}
