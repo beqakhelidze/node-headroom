@@ -61,7 +61,9 @@ test('install adds /headroom on an app with use()', async () => {
   const page = await invoke(middleware, '/headroom');
   assert.equal(page.next, false);
   assert.match(page.body, /<h1>Headroom<\/h1>/);
-  assert.match(page.body, /id="moments"/);
+  assert.match(page.body, /id="meters"/);
+  assert.doesNotMatch(page.body, /Saved moments/);
+  assert.doesNotMatch(page.body, /Recent requests/);
 
   const live = await invoke(middleware, '/headroom', {
     accept: 'application/json',
